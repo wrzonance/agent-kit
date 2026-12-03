@@ -97,7 +97,12 @@ read: EOF|api --input=/dev/null repos/o/r/issues/1/comments
 secondary rate limit|api repos/o/r/issues/1/comments -F body=@-
 secondary rate limit|api repos/o/r/issues/1/comments --input=-
 secondary rate limit|api repos/o/r/issues/1/comments --input -
+secondary rate limit|pr comment 5 -F -
 TABLE
+for form in --method=GET -XGET -Xget; do
+    attempt 1 'connection reset' api "$form" repos/o/r/issues -f state=open
+    assert_eq '0 2' "$rc $calls" "an attached $form read is retried on a reset"
+done
 
 export AK_GH_RETRY_SLEEP='3 3'
 sleep() { echo "slept $1" >>"$WORK/sleeps"; }
