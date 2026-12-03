@@ -574,4 +574,22 @@ out=$(AK_MERGE_UPDATE_WAIT=0 "$AK" merge --pr 92 2>&1); rc=$?
 assert_eq 0 "$rc" 'a PR whose mergeability stays unknown merges the checked head'
 assert_not_contains "$(cat "$FAKE_GH_LOG")" 'update-branch' 'an unknown state invents no update'
 
+# GitHub reports a draft's mergeable_state as `draft`, never `behind`: the update comes after the ready flip.
+: >"$FAKE_GH_ROUTES"
+reviewed 94
+draft94=$(pr_json 94 feat/m94 main true | jq -c '.mergeable_state = "draft"')
+route "api $api/pulls/94" "$draft94" 0 once
+route "api $api/pulls/94" "$draft94" 0 once
+route "api $api/pulls/94" "$(pr_json 94 feat/m94 main | jq -c '.mergeable_state = "behind"')"
+route "api --paginate $api/commits/sha94/check-runs*" "$green"
+route "api $api/commits/*/check-runs?per_page=100 --paginate" "$green"
+route "api -X GET $api/pulls -f state=open -f base=* -F per_page=*" '[]'
+route "api -X PUT $api/pulls/94/update-branch*" '{"message":"Updating pull request branch."}'
+route "pr ready*" ''
+: >"$FAKE_GH_LOG"
+out=$(AK_MERGE_UPDATE_WAIT=0 "$AK" merge --pr 94 2>&1); rc=$?
+assert_eq 1 "$rc" 'a draft that is behind its base waits for its updated head'
+assert_contains "$(cat "$FAKE_GH_LOG")" "api -X PUT $api/pulls/94/update-branch -f expected_head_sha=sha94" 'a draft behind its base is updated once it is ready'
+assert_not_contains "$(cat "$FAKE_GH_LOG")" 'merge_method=' 'the stale draft head is not merged'
+
 finish
