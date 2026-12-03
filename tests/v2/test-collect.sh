@@ -98,6 +98,11 @@ printf 'api repos/acme/widget/pulls/9\t%s\t0\napi repos/acme/widget/commits/abc/
 out=$("$AK" collect --issue 671 2>&1)
 assert_contains "$out" 'issue=671 pr=https://github.com/acme/widget/pull/9 ci=green' 'a recorded red is read live again at the same head'
 assert_not_contains "$out" 'waits-on-red' 'a head that went green no longer holds its successor'
+# A red receipt's CI-only list is history once the re-read is green: the note never shows ci=green beside ci-only.
+printf 'pr=https://github.com/acme/widget/pull/9\nci=red\nreview=done\nhead=abc\nnote=findings=1 fixed=1 declined=0; ci-only: lint\n' >"$wt/.ak/result"
+out=$("$AK" collect --issue 671 2>&1)
+assert_contains "$out" 'ci=green review=done note=findings=1 fixed=1 declined=0; ci-caught-earlier: lint' 'a red head that went green relabels its CI-only list'
+assert_not_contains "$out" 'ci-only:' 'a green re-read shows no ci-only list'
 # A ci=pending receipt (a merge-down worker reported before CI concluded) is waited on inside collect; only a wait
 # that times out holds the successor (a field successor was spawned twice on a parent whose CI had not concluded).
 printf 'pr=https://github.com/acme/widget/pull/9\nci=pending\nreview=done\nhead=abc\nnote=n\n' >"$wt/.ak/result"
