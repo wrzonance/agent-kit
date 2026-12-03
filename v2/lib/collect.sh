@@ -465,7 +465,7 @@ cmd_wave() {
 }
 
 cmd_main() {
-    local kinds=() ns=() i
+    local kinds=() ns=() i current_run
     if [[ ${1:-} == --wave && $# -eq 1 ]]; then
         kinds=(wave)
     else
@@ -484,8 +484,10 @@ cmd_main() {
     [[ -f $RUNFILE ]] || die "run file missing: $RUNFILE" 'ak plan'
     [[ ${kinds[0]} != wave ]] || { cmd_wave; return 0; }
     # Each item's lines print as it is collected, so one item no run holds (die) keeps the lines already gathered.
+    # collect_one may move RUNFILE to an older run that holds its item; each item is located as a standalone call would.
+    current_run=$RUNFILE
     for i in "${!kinds[@]}"; do
-        LINES=()
+        RUNFILE=$current_run LINES=()
         collect_one "${kinds[i]}" "${ns[i]}"
         [[ ${kinds[i]} != issue || $COLLECT_STATE != collected ]] || release_other_runs "${ns[i]}" "$COLLECT_WORKTREE"
         printf '%s\n' "${LINES[@]}"

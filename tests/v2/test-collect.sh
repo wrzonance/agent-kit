@@ -224,8 +224,11 @@ assert_eq 1 "$rc" 'an issue outside the run refuses'
 assert_contains "$out" 'fix: ' 'the refusal names the fix'
 out=$("$AK" collect 2>&1); rc=$?
 assert_eq 2 "$rc" 'collect needs --issue or --pr'
-out=$("$AK" collect --pr 9 --pr 9 2>&1)
-assert_eq "$(printf '%s\n%s' "${out%%$'\n'*}" "${out%%$'\n'*}")" "$out" 'repeated --pr prints one line per PR'
+jq --arg wt "$wt" '.items += [{kind: "pr", n: 10, worktree: $wt, branch: "feat/issue-671", state: "spawned", needs: []}]' \
+    "$runfile" >"$runfile.tmp" && mv "$runfile.tmp" "$runfile"
+out=$("$AK" collect --pr 9 --pr 10 2>&1); rc=$?
+assert_eq 0 "$rc" 'two PRs collect in one call'
+assert_eq '9 10' "$(sed -n 's/^pr=\([0-9]*\) .*/\1/p' <<<"$out" | paste -sd' ' -)" 'each PR prints its own line, in argument order'
 out=$("$AK" collect --pr 9 --pr 12345 2>&1); rc=$?
 assert_eq 1 "$rc" 'a PR outside the run refuses'
 assert_contains "$out" 'pr=9 ci=' 'the PRs collected before the refusal keep their lines'
@@ -241,6 +244,20 @@ out=$("$AK" collect --issue 693 2>&1); rc=$?
 assert_eq 0 "$rc" 'an item from an earlier run is still collectable'
 assert_contains "$out" 'issue=693 pr=https://github.com/acme/widget/pull/11' 'collect finds the item in its own run'
 assert_eq collected "$(jq -r '.items[] | select(.n == 693) | .state' "$runfile")" 'the earlier run file records the collection'
+
+# A batch locates every item as a standalone call would: PR 12 lives only in the earlier run, PR 14 in both, and the
+# current run's record of 14 is the one that updates (the batch used to keep searching from the earlier run).
+cur="$repo/.ak/runs/$(cat "$repo/.ak/runs/current").json"
+for f in "$runfile" "$cur"; do
+    jq --arg wt "$repo/.worktrees/feat/issue-693" '.items += [{kind: "pr", n: 14, worktree: $wt, branch: "b", state: "spawned", needs: []}]' \
+        "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+done
+jq --arg wt "$repo/.worktrees/feat/issue-693" '.items += [{kind: "pr", n: 12, worktree: $wt, branch: "b", state: "spawned", needs: []}]' \
+    "$runfile" >"$runfile.tmp" && mv "$runfile.tmp" "$runfile"
+out=$("$AK" collect --pr 12 --pr 14 2>&1); rc=$?
+assert_eq 0 "$rc" 'a batch across two runs collects'
+assert_eq collected "$(jq -r '.items[] | select(.kind == "pr" and .n == 14) | .state' "$cur")" 'the current run records the second item'
+assert_eq spawned "$(jq -r '.items[] | select(.kind == "pr" and .n == 14) | .state' "$runfile")" 'the earlier run keeps its own record of the second item'
 
 # A stack follows its base: when a parent's worker reports a newer green head than the one a shipped child holds,
 # collect hands the child back as a merge-down (a field root merged three stacked PRs up by hand for 25 minutes).
