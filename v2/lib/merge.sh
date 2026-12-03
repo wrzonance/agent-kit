@@ -310,6 +310,14 @@ cmd_main() {
     return "$rc"
 }
 
+# merge_recheck SLUG N SHA BASE: the checks a head must pass before it merges.
+merge_recheck() {
+    merge_reviewed "$1" "$2" "$3" "$4"
+    ci_wait "$3" "${AK_MERGE_CI_TIMEOUT:-1800}" 0 >/dev/null
+    merge_checks "$1" "$3"
+    merge_threads "$1" "$2"
+}
+
 merge_one() {
     local n=$1 slug json sha method merged checked
     merge_lock "$n"
@@ -327,22 +335,23 @@ merge_one() {
     merge_checks "$slug" "$(jq -r .head.sha <<<"$json")"
     merge_threads "$slug" "$n"
     merge_parent "$slug" "$n" "$(jq -r .base.ref <<<"$json")"
-    json=$(gh api "repos/$slug/pulls/$n") || die "cannot read PR #$n" "gh api repos/$slug/pulls/$n"
-    local rc=0
-    sha=$(merge_update "$slug" "$n" "$json") || rc=$?
-    if ((rc == 3)); then printf '%s\n' "$sha"; exit 3; fi
-    ((rc == 0)) || exit "$rc"
-    if [[ $sha != "$checked" ]]; then
-        # The head moved since it was checked (the base or a parent merged in, or a push landed during the CI wait):
-        # the head that merges is reviewed and green itself, never the one read at the start.
-        merge_reviewed "$slug" "$n" "$sha" "$(jq -r .base.ref <<<"$json")"
-        ci_wait "$sha" "${AK_MERGE_CI_TIMEOUT:-1800}" 0 >/dev/null
-        merge_checks "$slug" "$sha"
-        merge_threads "$slug" "$n"
-    fi
-    if [[ $(jq -r .draft <<<"$json") == true ]]; then
+    # GitHub reports a draft as `draft`, never `behind`: a draft is marked ready first and its head updated on a second pass.
+    local rc pass
+    for pass in 1 2; do
+        json=$(gh api "repos/$slug/pulls/$n") || die "cannot read PR #$n" "gh api repos/$slug/pulls/$n"
+        rc=0
+        sha=$(merge_update "$slug" "$n" "$json") || rc=$?
+        if ((rc == 3)); then printf '%s\n' "$sha"; exit 3; fi
+        ((rc == 0)) || exit "$rc"
+        if [[ $sha != "$checked" ]]; then
+            # The head moved since it was checked (the base or a parent merged in, or a push landed during the CI wait):
+            # the head that merges is reviewed and green itself, never the one read at the start.
+            merge_recheck "$slug" "$n" "$sha" "$(jq -r .base.ref <<<"$json")"
+            checked=$sha
+        fi
+        [[ $pass == 1 && $(jq -r .draft <<<"$json") == true ]] || break
         gh pr ready "$n" --repo "$slug" >/dev/null || die "cannot mark PR #$n ready" "gh pr ready $n --repo $slug"
-    fi
+    done
     merge_ready_checks "$slug" "$n" "$sha"
     method=$(merge_method "$slug" "$json" "$n") || exit $?
     merged=$(gh api -X PUT "repos/$slug/pulls/$n/merge" -f "merge_method=$method" -f "sha=$sha" | jq -r '.sha // empty') ||
