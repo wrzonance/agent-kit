@@ -261,6 +261,7 @@ assert_not_contains "$(cat "$FAKE_GH_LOG")" '-X PUT' 'no second merge'
 route "api $api/pulls/30" "$(pr_json 30 feat/q main | jq -c '.mergeable = false | .mergeable_state = "dirty"')"
 route "api --paginate $api/commits/sha30/check-runs*" "$green"
 git worktree add -q -b feat/q "$WORK/wtq" origin/main
+git push -q origin feat/q 2>/dev/null
 mkdir -p "$WORK/wtq/.ak" && printf 'prompt\n' >"$WORK/wtq/.ak/prompt.md" && printf 'pr=x\n' >"$WORK/wtq/.ak/result"
 printf '1\n' >"$WORK/wtq/.ak/spawns"
 : >"$FAKE_GH_LOG"
@@ -292,6 +293,7 @@ printf 'mine\n' >"$WORK/wtr/unfinished.txt"
 out=$("$AK" merge --pr 31 2>&1); rc=$?
 assert_eq 1 "$rc" 'a dirty worktree behind its PR head is refused'
 assert_contains "$out" 'uncommitted work' 'the refusal names the cause'
+assert_not_contains "$out" 'has no ak worktree here' 'the worktree refusal is not followed by a false second one'
 assert_eq mine "$(cat "$WORK/wtr/unfinished.txt")" 'the uncommitted work is kept'
 
 # Two merges of one PR never run at once: the second waits for the first (bench 2026-10-01: #136 twice).

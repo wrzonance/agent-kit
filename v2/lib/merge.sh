@@ -137,8 +137,9 @@ merge_orphan_base() {
 merge_worktree() {
     local root
     root=$(main_root)
-    git -C "$root" worktree list --porcelain | grep -qxF "branch refs/heads/$1" || return 0
-    git -C "$root" fetch -q origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null || true
+    git -C "$root" worktree list --porcelain | grep -xF "branch refs/heads/$1" >/dev/null || return 0
+    git -C "$root" fetch -q origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null ||
+        die "cannot fetch $1" "git fetch origin $1"
     worktree_for_branch "$root" "$(pr_plan_worktree_dir "$root")" "$1"
 }
 
@@ -182,7 +183,7 @@ merge_update() {
         *[Cc]onflict*) ;;
         *) die "cannot update PR #$n from $base: ${out:0:160}" "gh api -X PUT repos/$slug/pulls/$n/update-branch" ;;
     esac
-    wt=$(merge_worktree "$(jq -r .head.ref <<<"$json")")
+    wt=$(merge_worktree "$(jq -r .head.ref <<<"$json")") || exit $?
     [[ -n $wt && -f $wt/.ak/prompt.md ]] ||
         die "PR #$n conflicts with $base and has no ak worktree here" "ak pr-plan --pr $n"
     printf 'origin/%s\n' "$base" >"$wt/.ak/resolve"

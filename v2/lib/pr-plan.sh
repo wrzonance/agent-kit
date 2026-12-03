@@ -42,8 +42,11 @@ worktree_for_branch() {
     fi
     if git -C "$wt" rev-parse --verify -q "$up" >/dev/null && ! git -C "$wt" merge-base --is-ancestor "$up" HEAD; then
         git -C "$wt" merge-base --is-ancestor HEAD "$up" || die "$wt has diverged from origin/$branch" "git -C $wt merge origin/$branch"
-        [[ -z $(git -C "$wt" status --porcelain) ]] || die "$wt has uncommitted work and is behind origin/$branch" "commit it in $wt, then rerun"
-        git -C "$wt" merge -q --ff-only "$up" >/dev/null || die "cannot fast-forward $wt to origin/$branch" "git -C $wt merge --ff-only origin/$branch"
+        [[ -z $(git -C "$wt" status --porcelain --untracked-files=normal) ]] || die "$wt has uncommitted work and is behind origin/$branch" "commit it in $wt, then rerun"
+        # Fetched commits are not the operator's: record a park's handover before they move HEAD (see hand_over).
+        ! grep -q '^note=parked: ' "$wt/.ak/result" 2>/dev/null || hand_over "$wt" ||
+            die "cannot record what was committed in $wt since its park" "git -C $wt status"
+        git -C "$wt" merge -q --ff-only --no-overwrite-ignore "$up" >/dev/null || die "cannot fast-forward $wt to origin/$branch" "git -C $wt merge --ff-only origin/$branch"
     fi
     printf '%s\n' "$wt"
 }

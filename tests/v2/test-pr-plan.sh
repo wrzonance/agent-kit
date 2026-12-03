@@ -147,4 +147,35 @@ out=$("$AK" pr-plan --pr 24 2>&1); rc=$?
 assert_eq 1 "$rc" 'a diverged worktree is refused'
 assert_contains "$out" 'diverged from origin/feat/diverged' 'the refusal names the divergence'
 
+# Commits merely fetched from origin are not the operator's: a parked worktree behind origin records its handover
+# before it is fast-forwarded, so ak ship never exempts the fetched commits from the protected paths.
+printf '/.ak/\n' >>"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+wt_branch park
+route "api repos/acme/widget/pulls/25" "$(pr_json 25 feat/park main open)"
+"$AK" pr-plan --pr 25 >/dev/null 2>&1
+mkdir -p "$WORK/wt-park/.ak/logs" && : >"$WORK/wt-park/.ak/logs/verify.log"
+(cd "$WORK/wt-park" && "$AK" park --reason 'protected path needs the operator' >/dev/null)
+"$AK" collect --pr 25 >/dev/null 2>&1
+advance park
+out=$("$AK" pr-plan --pr 25 2>&1); rc=$?
+assert_eq 0 "$rc" 'a parked worktree behind origin is planned'
+assert_eq "$(git rev-parse origin/feat/park)" "$(git -C "$WORK/wt-park" rev-parse HEAD)" 'the parked worktree is fast-forwarded'
+record=$(bash -c 'source "$1/lib/common.sh"; handed_file "$2"' _ "$REPO/v2" "$WORK/wt-park")
+assert_eq no "$([[ -s $record ]] && echo yes || echo no)" 'a commit fetched from origin is not recorded as the operator'"'"'s'
+
+# The fast-forward never overwrites an ignored local file the incoming commit starts tracking.
+wt_branch ign
+route "api repos/acme/widget/pulls/26" "$(pr_json 26 feat/ign main open)"
+printf 'ignored-b2.txt\n' >>"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+printf 'mine\n' >"$WORK/wt-ign/ignored-b2.txt"
+idx="$WORK/ign.index"
+GIT_INDEX_FILE=$idx git read-tree origin/feat/ign
+GIT_INDEX_FILE=$idx git update-index --add --cacheinfo "100644,$(printf 'theirs\n' | git hash-object -w --stdin),ignored-b2.txt"
+git push -q origin "$(git commit-tree "$(GIT_INDEX_FILE=$idx git write-tree)" -p "$(git rev-parse origin/feat/ign)" -m 'track it'):refs/heads/feat/ign" 2>/dev/null
+git fetch -q origin
+out=$("$AK" pr-plan --pr 26 2>&1); rc=$?
+assert_eq 1 "$rc" 'a fast-forward that would overwrite an ignored local file is refused'
+assert_contains "$out" 'cannot fast-forward' 'the refusal names the fast-forward'
+assert_eq mine "$(cat "$WORK/wt-ign/ignored-b2.txt")" 'the ignored local file keeps its content'
+
 finish
