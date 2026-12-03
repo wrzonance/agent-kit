@@ -180,10 +180,12 @@ cmd_main() {
     areas=$(verify_areas "$changed")
     if [[ -n $whole || ${#suites[@]} -gt 0 ]]; then
         verify_env_check || { verify_record 1; return 3; }
-        TMPDIR="$(ak_dir)/tmp/v$$"
-        mkdir -p -- "$TMPDIR"
+        mkdir -p -- "$(ak_dir)/tmp" || die "cannot create $(ak_dir)/tmp" "check permissions on $(ak_dir)"
+        TMPDIR=$(mktemp -d -- "$(ak_dir)/tmp/v.XXXXXX") || die "cannot create a scratch directory under $(ak_dir)/tmp" "free disk space or fix permissions on $(ak_dir)/tmp"
         trap 'rm -rf -- "$TMPDIR"' EXIT
-        export TMPDIR
+        # The ceiling keeps git from finding this checkout when a test makes a plain temp dir under TMPDIR.
+        GIT_CEILING_DIRECTORIES="$(ak_dir)/tmp${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
+        export TMPDIR GIT_CEILING_DIRECTORIES
     fi
     if [[ -n $whole ]] && ((full || ${#suites[@]} == 0)); then
         if ((!full)) && verify_whole_cached "${whole#*$'\t'}" "$areas"; then
