@@ -26,7 +26,8 @@ worktree_for_branch() {
         {p = substr($1, 10); b = 0; g = 0; for (i = 2; i <= NF; i++) {if ($i == want) b = 1; if ($i ~ /^prunable/) g = 1}}
         b {print p "\t" g; exit}') || true
     [[ ${wt:-} != "$root" ]] || die "$branch is checked out in the main checkout" "git -C $root switch $(base_branch)"
-    if [[ -n ${wt:-} && ( ! -d $wt || ${gone:-} == 1 ) ]]; then
+    # A plain directory left at the path (git before 2.31 reports no `prunable`) would send git -C to the enclosing checkout.
+    if [[ -n ${wt:-} && ( ! -d $wt || ${gone:-} == 1 || $(git -C "$wt" rev-parse --show-toplevel 2>/dev/null) != "$(cd -- "$wt" && pwd -P)" ) ]]; then
         git -C "$root" worktree prune
         wt=
     fi

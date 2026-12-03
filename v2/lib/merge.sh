@@ -184,7 +184,8 @@ merge_update() {
         *) die "cannot update PR #$n from $base: ${out:0:160}" "gh api -X PUT repos/$slug/pulls/$n/update-branch" ;;
     esac
     wt=$(merge_worktree "$(jq -r .head.ref <<<"$json")") || exit $?
-    [[ -n $wt && -f $wt/.ak/prompt.md ]] ||
+    # A prompt the branch tracks is its author's text, not ak's: the fast-forward above must not turn it into a worker prompt.
+    [[ -n $wt && -f $wt/.ak/prompt.md && -z $(git -C "$wt" ls-files -- .ak/prompt.md) ]] ||
         die "PR #$n conflicts with $base and has no ak worktree here" "ak pr-plan --pr $n"
     printf 'origin/%s\n' "$base" >"$wt/.ak/resolve"
     printf '%s\n' "$base" >"$wt/.ak/base"
