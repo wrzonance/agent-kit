@@ -299,15 +299,18 @@ worker_model() {
 # exit code are the final attempt's, byte for byte. A read retries on a reset, EOF, i/o timeout, 502, 503 or 504. A write
 # (-X POST/PUT/PATCH/DELETE, or -f/-F/--input without -X GET) retries only on a 429 or secondary rate limit, which prove it was
 # not processed, so a PR, comment or merge never duplicates. Non-api calls retry on a transient error only when idempotent.
-# A stdin body (--input -) is spent by the first attempt, so it never retries. AK_GH_RETRY_SLEEP overrides the 2/5/10 s backoff.
+# Only stderr is matched (stdout is payload). A stdin body (--input -, -F k=@-) is spent by the first attempt, so it never retries. AK_GH_RETRY_SLEEP overrides the 2/5/10 s backoff.
 gh() {
-    local arg prev='' method='' query='' body=0 attempt=0 rc out err pattern delays pause
+    local arg prev='' method='' query='' body=0 stdin=0 attempt=0 rc out err pattern delays pause
     local transient='connection reset|EOF|i/o timeout|HTTP 50[234]|\b50[234] '
     local limited='secondary rate limit|HTTP 429|too many requests'
     for arg in "$@"; do
+        [[ $arg == @(--input=-|*=@-) || ($prev == --input && $arg == -) ]] && stdin=1
         case $arg in
             -X | --method) method=next ;;
+            --method=* | -X?*) method=${arg#@(--method=|-X)}; method=${method^^} ;;
             -f | -F | --input | --field | --raw-field) body=1 ;;
+            --field=* | --raw-field=* | --input=* | -f?* | -F?*) body=1 ;;
             query=*) [[ $prev != @(-f|-F|--field|--raw-field) ]] || query=${arg#query=} ;;&
             *) [[ $method != next ]] || method=${arg^^} ;;
         esac
@@ -323,13 +326,13 @@ gh() {
     elif [[ "${1:-} ${2:-}" != @(pr ready|pr view|pr list|pr checks|issue view|issue list) ]]; then
         pattern=$limited
     fi
-    [[ " $* " != *' --input - '* ]] || pattern='^\b$'
+    ((stdin == 0)) || pattern='^\b$'
     IFS=' ' read -ra delays <<<"${AK_GH_RETRY_SLEEP:-2 5 10}"
     out=$(mktemp) err=$(mktemp)
     while :; do
         rc=0
         command gh "$@" >"$out" 2>"$err" || rc=$?
-        if ((rc == 0 || ++attempt >= 3)) || ! grep -Eqi -- "$pattern" "$out" "$err"; then break; fi
+        if ((rc == 0 || ++attempt >= 3)) || ! grep -Eqi -- "$pattern" "$err"; then break; fi
         pause=${delays[attempt - 1]:-${delays[-1]}}
         [[ $pause == 0 ]] || sleep "$pause"
     done
