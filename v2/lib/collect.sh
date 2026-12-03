@@ -15,7 +15,7 @@ run_update() {
 # result_refresh KIND N: when the PR head moved past the worker's result (a base update, a merge-down), replace the
 # recorded ci with the live checks on the new head. A field root collected a stale ci=red after the head went green.
 result_refresh() {
-    local pr=$2 live now runs pr_json mergeable ci=${r[ci]:-pending} start moves=0 grace=${AK_CI_GRACE:-180}
+    local pr=$2 live now note runs pr_json mergeable ci=${r[ci]:-pending} start moves=0 grace=${AK_CI_GRACE:-180}
     [[ $1 == pr ]] || pr=${r[pr]##*/}
     [[ $pr =~ ^[0-9]+$ && -n ${r[head]:-} ]] || return 0
     pr_json=$(api "repos/$SLUG/pulls/$pr" 2>/dev/null) || return 0
@@ -73,6 +73,10 @@ result_refresh() {
     else
         r[ci]=$(ci_summary "$runs" | sed -E 's/^ci=([a-z]+).*/\1/')
     fi
+    # The receipt labels its CI-only list by the state it saw; a re-read that flips the state relabels it.
+    note=${r[note]:-}
+    [[ ${r[ci]} != green ]] || r[note]=${note//; ci-only: /; ci-caught-earlier: }
+    [[ ${r[ci]} != red ]] || r[note]=${note//; ci-caught-earlier: /; ci-only: }
     [[ $live != "${r[head]}" ]] || return 0
     # The review stays: the head moves through base merges, not changes to the PR's own diff; the note says so.
     r[note]="${r[note]:+${r[note]}; }ci read live at ${live:0:7}; review covers ${r[head]:0:7}"
