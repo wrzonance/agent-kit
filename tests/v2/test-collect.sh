@@ -627,6 +627,7 @@ printf 'pr-run\n' >"$repo/.ak/runs/current"
 out=$("$AK" collect --wave 2>&1); rc=$?
 assert_eq 1 "$rc" 'collect --wave refuses while a wave-1 worker is out'
 assert_contains "$out" 'wave 1 is still open: 693' 'and names the open issues'
+assert_not_contains "$out" 'workers live=' 'a finished worker that only needs collecting is not called live'
 assert_contains "$out" 'fix: ak wait' 'and the command that waits'
 "$AK" collect --issue 693 >/dev/null 2>&1
 out=$("$AK" collect --wave 2>&1); rc=$?
