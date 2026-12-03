@@ -102,4 +102,97 @@ git -C "$prwt" commit -q --allow-empty -m 'the operator answers the park'
 record=$(bash -c 'source "$1/lib/common.sh"; handed_file "$2"' _ "$REPO/v2" "$prwt")
 assert_eq "$parked $(git -C "$prwt" rev-parse HEAD)" "$(cat "$record" 2>/dev/null)" 'planning a parked PR again records what was committed since the park'
 
+# A worktree a worker's PR branch is checked out in must be current and real (a field run: a reboot emptied /tmp, the
+# registration outlived its directory, and mkdir recreated a bare non-git directory for the worker).
+wt_branch() { # NAME: branch feat/NAME on origin, checked out at $WORK/wt-NAME
+    git branch -q "feat/$1" main && git push -q origin "feat/$1" 2>/dev/null
+    git worktree add -q "$WORK/wt-$1" "feat/$1"
+}
+advance() { # NAME: a new commit on origin's feat/NAME that the local branch lacks
+    git push -q origin "$(git commit-tree "$(git rev-parse "feat/$1^{tree}")" -p "$(git rev-parse "origin/feat/$1")" -m advance):refs/heads/feat/$1" 2>/dev/null
+    git fetch -q origin
+}
+n=21
+for name in gone behind dirty diverged; do
+    wt_branch "$name"
+    route "api repos/acme/widget/pulls/$n" "$(pr_json "$n" "feat/$name" main open)"
+    n=$((n + 1))
+done
+rm -rf "$WORK/wt-gone"
+advance gone
+out=$("$AK" pr-plan --pr 21 2>&1); rc=$?
+assert_eq 0 "$rc" 'a registered but deleted worktree is planned'
+assert_contains "$out" "spawn pr=21 cwd=$repo/.worktrees/feat/gone " 'a deleted worktree is rebuilt under the worktree root'
+assert_eq "$(git rev-parse origin/feat/gone)" "$(git -C "$repo/.worktrees/feat/gone" rev-parse HEAD)" 'the rebuilt worktree is at the origin head'
+assert_eq "$repo/.worktrees/feat/gone" "$(git -C "$repo/.worktrees/feat/gone" rev-parse --show-toplevel)" 'the rebuilt worktree is a git worktree, not a bare directory'
+
+advance behind
+out=$("$AK" pr-plan --pr 22 2>&1); rc=$?
+assert_eq 0 "$rc" 'a clean worktree behind origin is planned'
+assert_contains "$out" "spawn pr=22 cwd=$WORK/wt-behind " 'a behind worktree is reused in place'
+assert_eq "$(git rev-parse origin/feat/behind)" "$(git -C "$WORK/wt-behind" rev-parse HEAD)" 'a clean behind worktree is fast-forwarded'
+
+printf 'mine\n' >"$WORK/wt-dirty/unfinished.txt"
+before=$(git -C "$WORK/wt-dirty" rev-parse HEAD)
+advance dirty
+out=$("$AK" pr-plan --pr 23 2>&1); rc=$?
+assert_eq 1 "$rc" 'a dirty worktree behind origin is refused'
+assert_contains "$out" 'uncommitted work' 'the refusal names the cause'
+assert_eq mine "$(cat "$WORK/wt-dirty/unfinished.txt")" 'the uncommitted work is preserved'
+assert_eq "$before" "$(git -C "$WORK/wt-dirty" rev-parse HEAD)" 'the dirty worktree is left where it was'
+
+git -C "$WORK/wt-diverged" commit -q --allow-empty -m 'local only'
+advance diverged
+out=$("$AK" pr-plan --pr 24 2>&1); rc=$?
+assert_eq 1 "$rc" 'a diverged worktree is refused'
+assert_contains "$out" 'diverged from origin/feat/diverged' 'the refusal names the divergence'
+
+# git before 2.31 reports no `prunable`: a plain directory left at a registered path under the checkout is rebuilt, never
+# used as a worktree (git -C there acts on the main checkout, whose branch would fast-forward to the PR head).
+git branch -q feat/bare main && git push -q origin feat/bare 2>/dev/null
+git worktree add -q "$repo/.worktrees/feat/bare" feat/bare
+rm -rf "$repo/.worktrees/feat/bare" && mkdir -p "$repo/.worktrees/feat/bare"
+advance bare
+route "api repos/acme/widget/pulls/29" "$(pr_json 29 feat/bare main open)"
+mkdir -p "$WORK/oldgit"
+printf '#!/usr/bin/env bash\nif [[ " $* " == *" worktree list --porcelain "* ]]; then "%s" "$@" | grep -v "^prunable"; else exec "%s" "$@"; fi\n' \
+    "$(command -v git)" "$(command -v git)" >"$WORK/oldgit/git" && chmod +x "$WORK/oldgit/git"
+before=$(git rev-parse HEAD)
+out=$(PATH="$WORK/oldgit:$PATH" "$AK" pr-plan --pr 29 2>&1); rc=$?
+assert_eq 0 "$rc" 'a plain directory at a registered path is planned'
+assert_eq "$before" "$(git rev-parse HEAD)" 'the main checkout does not move'
+assert_eq "$repo/.worktrees/feat/bare" "$(git -C "$repo/.worktrees/feat/bare" rev-parse --show-toplevel)" 'the plain directory is rebuilt as a real worktree'
+assert_eq "$(git rev-parse origin/feat/bare)" "$(git -C "$repo/.worktrees/feat/bare" rev-parse HEAD)" 'the rebuilt worktree is at the PR head'
+
+# Commits merely fetched from origin are not the operator's: a parked worktree behind origin records its handover
+# before it is fast-forwarded, so ak ship never exempts the fetched commits from the protected paths.
+printf '/.ak/\n' >>"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+wt_branch park
+route "api repos/acme/widget/pulls/25" "$(pr_json 25 feat/park main open)"
+"$AK" pr-plan --pr 25 >/dev/null 2>&1
+mkdir -p "$WORK/wt-park/.ak/logs" && : >"$WORK/wt-park/.ak/logs/verify.log"
+(cd "$WORK/wt-park" && "$AK" park --reason 'protected path needs the operator' >/dev/null)
+"$AK" collect --pr 25 >/dev/null 2>&1
+advance park
+out=$("$AK" pr-plan --pr 25 2>&1); rc=$?
+assert_eq 0 "$rc" 'a parked worktree behind origin is planned'
+assert_eq "$(git rev-parse origin/feat/park)" "$(git -C "$WORK/wt-park" rev-parse HEAD)" 'the parked worktree is fast-forwarded'
+record=$(bash -c 'source "$1/lib/common.sh"; handed_file "$2"' _ "$REPO/v2" "$WORK/wt-park")
+assert_eq no "$([[ -s $record ]] && echo yes || echo no)" 'a commit fetched from origin is not recorded as the operator'"'"'s'
+
+# The fast-forward never overwrites an ignored local file the incoming commit starts tracking.
+wt_branch ign
+route "api repos/acme/widget/pulls/26" "$(pr_json 26 feat/ign main open)"
+printf 'ignored-b2.txt\n' >>"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+printf 'mine\n' >"$WORK/wt-ign/ignored-b2.txt"
+idx="$WORK/ign.index"
+GIT_INDEX_FILE=$idx git read-tree origin/feat/ign
+GIT_INDEX_FILE=$idx git update-index --add --cacheinfo "100644,$(printf 'theirs\n' | git hash-object -w --stdin),ignored-b2.txt"
+git push -q origin "$(git commit-tree "$(GIT_INDEX_FILE=$idx git write-tree)" -p "$(git rev-parse origin/feat/ign)" -m 'track it'):refs/heads/feat/ign" 2>/dev/null
+git fetch -q origin
+out=$("$AK" pr-plan --pr 26 2>&1); rc=$?
+assert_eq 1 "$rc" 'a fast-forward that would overwrite an ignored local file is refused'
+assert_contains "$out" 'cannot fast-forward' 'the refusal names the fast-forward'
+assert_eq mine "$(cat "$WORK/wt-ign/ignored-b2.txt")" 'the ignored local file keeps its content'
+
 finish
