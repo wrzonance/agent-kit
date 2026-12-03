@@ -267,7 +267,7 @@ out=$("$AK" verify --full 2>&1); rc=$?
 assert_eq 0 "$rc" 'a verify with its own TMPDIR passes'
 assert_eq "$PWD/.ak/tmp/v." "$(sed -E 's/[A-Za-z0-9]{6}$//' "$WORK/seen-tmp")" 'the command sees a TMPDIR under .ak/tmp'
 assert_eq no "$([[ -e $(cat "$WORK/seen-tmp") ]] && echo yes || echo no)" 'the TMPDIR is removed after a pass'
-export AGENT_CMD_VERIFY='d=$(mktemp -d) && ! git -C "$d" rev-parse --git-dir >/dev/null 2>&1'
+export AGENT_CMD_VERIFY="d=\$(mktemp -d) && ! git -C \"\$d\" rev-parse --git-dir >/dev/null 2>&1"
 rm -f .ak/verify-whole
 "$AK" verify --full >/dev/null 2>&1; rc=$?
 assert_eq 0 "$rc" 'a fresh temp dir under the verify TMPDIR is not inside a git repository'

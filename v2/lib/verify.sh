@@ -166,7 +166,7 @@ cmd_main() {
         [[ -n $command ]] || continue
         while IFS= read -r path; do
             [[ -n $path ]] && verify_covers "$dir" "$command" "$path" && { suites+=("$name"); break; }
-        done <<<"$changed"
+        done < <(printf '%s\n' "$changed")
     done < <(verify_suite_names)
     while IFS= read -r path; do
         [[ -n $path ]] || continue
@@ -175,7 +175,7 @@ cmd_main() {
             verify_covers "$(cfg "AGENT_RUNDIR_$name")" "$(cfg "AGENT_CMD_$name")" "$path" && { owned=1; break; }
         done
         ((owned)) || uncovered+=("$path")
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
     whole=$(verify_whole "$full")
     areas=$(verify_areas "$changed")
     if [[ -n $whole || ${#suites[@]} -gt 0 ]]; then
