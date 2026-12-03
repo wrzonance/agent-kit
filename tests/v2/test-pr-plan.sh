@@ -147,6 +147,23 @@ out=$("$AK" pr-plan --pr 24 2>&1); rc=$?
 assert_eq 1 "$rc" 'a diverged worktree is refused'
 assert_contains "$out" 'diverged from origin/feat/diverged' 'the refusal names the divergence'
 
+# git before 2.31 reports no `prunable`: a plain directory left at a registered path under the checkout is rebuilt, never
+# used as a worktree (git -C there acts on the main checkout, whose branch would fast-forward to the PR head).
+git branch -q feat/bare main && git push -q origin feat/bare 2>/dev/null
+git worktree add -q "$repo/.worktrees/feat/bare" feat/bare
+rm -rf "$repo/.worktrees/feat/bare" && mkdir -p "$repo/.worktrees/feat/bare"
+advance bare
+route "api repos/acme/widget/pulls/29" "$(pr_json 29 feat/bare main open)"
+mkdir -p "$WORK/oldgit"
+printf '#!/usr/bin/env bash\nif [[ " $* " == *" worktree list --porcelain "* ]]; then "%s" "$@" | grep -v "^prunable"; else exec "%s" "$@"; fi\n' \
+    "$(command -v git)" "$(command -v git)" >"$WORK/oldgit/git" && chmod +x "$WORK/oldgit/git"
+before=$(git rev-parse HEAD)
+out=$(PATH="$WORK/oldgit:$PATH" "$AK" pr-plan --pr 29 2>&1); rc=$?
+assert_eq 0 "$rc" 'a plain directory at a registered path is planned'
+assert_eq "$before" "$(git rev-parse HEAD)" 'the main checkout does not move'
+assert_eq "$repo/.worktrees/feat/bare" "$(git -C "$repo/.worktrees/feat/bare" rev-parse --show-toplevel)" 'the plain directory is rebuilt as a real worktree'
+assert_eq "$(git rev-parse origin/feat/bare)" "$(git -C "$repo/.worktrees/feat/bare" rev-parse HEAD)" 'the rebuilt worktree is at the PR head'
+
 # Commits merely fetched from origin are not the operator's: a parked worktree behind origin records its handover
 # before it is fast-forwarded, so ak ship never exempts the fetched commits from the protected paths.
 printf '/.ak/\n' >>"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
