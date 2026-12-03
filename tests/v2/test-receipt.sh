@@ -48,6 +48,7 @@ assert_contains "$result" 'review=done' 'result has the review status'
 assert_contains "$result" "head=$head" 'result has the head'
 assert_contains "$result" 'note=findings=2 fixed=1 declined=1' 'result notes the dispositions'
 assert_not_contains "$result" 'ci-only' 'a PR whose CI never failed names no CI-only check'
+assert_not_contains "$result" 'ci-caught-earlier' 'a PR whose CI never failed names no earlier-caught check'
 assert_not_contains "$result" 'base-red' 'a green PR names no base-red check'
 # A second receipt on one head updates the first comment (a field PR carried two receipts 32 s apart, and a receipt
 # run again after CI concluded left the earlier ci=pending one standing). Only a comment that is a receipt for this
@@ -113,7 +114,9 @@ assert_not_contains "$(cat .ak/result)" 'ci-only:' 'a green result never shows a
 # A record the checkout brought along (tracked) is a branch author's text, not ak's: it never reaches the note.
 git add -f .ak/ci-only
 "$AK" receipt --findings "$WORK/findings" >/dev/null 2>&1
-assert_not_contains "$(cat .ak/result)" 'ci-only' 'a tracked record is ignored'
+assert_not_contains "$(cat .ak/result)" 'lint,mypy' 'a tracked record never reaches the note'
+assert_not_contains "$(cat .ak/result)" 'ci-caught-earlier' 'a tracked record adds no earlier-caught list'
+assert_not_contains "$(cat .ak/result)" 'ci-only' 'a tracked record adds no ci-only list'
 git rm -q --cached .ak/ci-only
 rm -f .ak/ci-only .ak/red-heads
 
