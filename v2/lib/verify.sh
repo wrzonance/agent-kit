@@ -93,7 +93,7 @@ verify_covers() {
 # verify_areas PATHS: the top-level directories (or root files) the changed paths sit in, one per line.
 verify_areas() {
     [[ -n $1 ]] || return 0
-    awk -F/ '{ print $1 }' <<<"$1" | LC_ALL=C sort -u
+    printf '%s\n' "$1" | awk -F/ '{ print $1 }' | LC_ALL=C sort -u
 }
 
 # verify_whole_cached COMMAND AREAS: did COMMAND already pass in this worktree for a superset of AREAS?
