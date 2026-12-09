@@ -93,7 +93,7 @@ verify_covers() {
 # verify_areas PATHS: the top-level directories (or root files) the changed paths sit in, one per line.
 verify_areas() {
     [[ -n $1 ]] || return 0
-    awk -F/ '{ print $1 }' <<<"$1" | LC_ALL=C sort -u
+    printf '%s\n' "$1" | awk -F/ '{ print $1 }' | LC_ALL=C sort -u
 }
 
 # verify_whole_cached COMMAND AREAS: did COMMAND already pass in this worktree for a superset of AREAS?
@@ -138,6 +138,20 @@ verify_record() {
     printf '%s\n' "$tree" >"$file"
 }
 
+# verify_env_check: the filesystem under .ak (where each run's TMPDIR lives) needs room, or the run says so as
+# verify=env: a full tmpfs failed every verify in a field run for reasons that had nothing to do with the change.
+verify_env_check() {
+    local min free mount log
+    min=$(cfg AGENT_VERIFY_MIN_FREE_MB 512)
+    log="$(ak_dir)/logs/verify.log"
+    read -r free mount < <(df -Pk -- "$(ak_dir)" | awk 'NR == 2 { print $4, $6 }') || return 0
+    [[ $free =~ ^[0-9]+$ ]] && ((free / 1024 < min)) || return 0
+    mkdir -p -- "${log%/*}"
+    printf 'verify=env\nenvironment: %s has %d MB free, %d MB needed: free space on %s, then run ak verify again\n' \
+        "$mount" $((free / 1024)) "$min" "$mount" | tee -- "$log"
+    return 1
+}
+
 cmd_main() {
     local full=0 name command dir changed path out="" rc=0 skipped whole uncovered=() owned areas cached=0
     local start=$SECONDS
@@ -152,7 +166,7 @@ cmd_main() {
         [[ -n $command ]] || continue
         while IFS= read -r path; do
             [[ -n $path ]] && verify_covers "$dir" "$command" "$path" && { suites+=("$name"); break; }
-        done <<<"$changed"
+        done < <(printf '%s\n' "$changed")
     done < <(verify_suite_names)
     while IFS= read -r path; do
         [[ -n $path ]] || continue
@@ -161,9 +175,18 @@ cmd_main() {
             verify_covers "$(cfg "AGENT_RUNDIR_$name")" "$(cfg "AGENT_CMD_$name")" "$path" && { owned=1; break; }
         done
         ((owned)) || uncovered+=("$path")
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
     whole=$(verify_whole "$full")
     areas=$(verify_areas "$changed")
+    if [[ -n $whole || ${#suites[@]} -gt 0 ]]; then
+        verify_env_check || { verify_record 1; return 3; }
+        mkdir -p -- "$(ak_dir)/tmp" || die "cannot create $(ak_dir)/tmp" "check permissions on $(ak_dir)"
+        TMPDIR=$(mktemp -d -- "$(ak_dir)/tmp/v.XXXXXX") || die "cannot create a scratch directory under $(ak_dir)/tmp" "free disk space or fix permissions on $(ak_dir)/tmp"
+        trap 'rm -rf -- "$TMPDIR"' EXIT
+        # The ceiling keeps git from finding this checkout when a test makes a plain temp dir under TMPDIR.
+        GIT_CEILING_DIRECTORIES="$(ak_dir)/tmp${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
+        export TMPDIR GIT_CEILING_DIRECTORIES
+    fi
     if [[ -n $whole ]] && ((full || ${#suites[@]} == 0)); then
         if ((!full)) && verify_whole_cached "${whole#*$'\t'}" "$areas"; then
             # A re-verify after review fixes re-ran a 12-minute whole check for the same areas in a field run;
