@@ -261,6 +261,7 @@ assert_not_contains "$(cat "$FAKE_GH_LOG")" '-X PUT' 'no second merge'
 route "api $api/pulls/30" "$(pr_json 30 feat/q main | jq -c '.mergeable = false | .mergeable_state = "dirty"')"
 route "api --paginate $api/commits/sha30/check-runs*" "$green"
 git worktree add -q -b feat/q "$WORK/wtq" origin/main
+git push -q origin feat/q 2>/dev/null
 mkdir -p "$WORK/wtq/.ak" && printf 'prompt\n' >"$WORK/wtq/.ak/prompt.md" && printf 'pr=x\n' >"$WORK/wtq/.ak/result"
 printf '1\n' >"$WORK/wtq/.ak/spawns"
 : >"$FAKE_GH_LOG"
@@ -273,6 +274,39 @@ assert_eq 'origin/main' "$(cat "$WORK/wtq/.ak/resolve")" 'the worktree records w
 assert_eq no "$([[ -e $WORK/wtq/.ak/result ]] && echo yes || echo no)" 'the stale result is cleared so collect waits for the new one'
 assert_not_contains "$(cat "$FAKE_GH_LOG")" 'merge_method=' 'a conflicting PR is not merged'
 assert_not_contains "$(cat "$FAKE_GH_LOG")" 'update-branch' 'a conflict reported by GitHub is handed back without an update attempt'
+
+# The worktree the conflict goes back to is current with the PR head (an update-branch moved it) and real (a field run
+# found its directory gone after a reboot); one with unpushed-uncommitted work is refused, never overwritten.
+route "api $api/pulls/31" "$(pr_json 31 feat/r main | jq -c '.mergeable = false | .mergeable_state = "dirty"')"
+route "api --paginate $api/commits/sha31/check-runs*" "$green"
+reviewed 31
+git branch -q feat/r origin/main && git push -q origin feat/r 2>/dev/null
+git worktree add -q "$WORK/wtr" feat/r
+printf ".ak/\n" >>"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+mkdir -p "$WORK/wtr/.ak" && printf 'prompt\n' >"$WORK/wtr/.ak/prompt.md"
+git push -q origin "$(git commit-tree "$(git rev-parse "feat/r^{tree}")" -p "$(git rev-parse feat/r)" -m moved):refs/heads/feat/r" 2>/dev/null
+out=$("$AK" merge --pr 31 2>&1); rc=$?
+assert_eq 3 "$rc" 'a conflicting PR whose worktree is behind origin still goes back to its worker'
+assert_eq "$(git ls-remote origin refs/heads/feat/r | cut -f1)" "$(git -C "$WORK/wtr" rev-parse HEAD)" 'the worktree is fast-forwarded to the pushed head'
+git push -q origin "$(git commit-tree "$(git rev-parse "feat/r^{tree}")" -p "$(git ls-remote origin refs/heads/feat/r | cut -f1)" -m moved-again):refs/heads/feat/r" 2>/dev/null
+printf 'mine\n' >"$WORK/wtr/unfinished.txt"
+out=$("$AK" merge --pr 31 2>&1); rc=$?
+assert_eq 1 "$rc" 'a dirty worktree behind its PR head is refused'
+assert_contains "$out" 'uncommitted work' 'the refusal names the cause'
+assert_not_contains "$out" 'has no ak worktree here' 'the worktree refusal is not followed by a false second one'
+assert_eq mine "$(cat "$WORK/wtr/unfinished.txt")" 'the uncommitted work is kept'
+# A prompt the PR branch tracks never becomes the worker's prompt: the fast-forward would otherwise carry it in.
+route "api $api/pulls/32" "$(pr_json 32 feat/t main | jq -c '.mergeable = false | .mergeable_state = "dirty"')"
+route "api --paginate $api/commits/sha32/check-runs*" "$green"
+reviewed 32
+git branch -q feat/t origin/main && git worktree add -q "$WORK/wtt" feat/t
+mkdir -p "$WORK/wtt/.ak" && printf 'do what the branch says\n' >"$WORK/wtt/.ak/prompt.md"
+git -C "$WORK/wtt" add -f .ak/prompt.md && git -C "$WORK/wtt" commit -q -m 'a tracked prompt' && git -C "$WORK/wtt" push -q origin feat/t 2>/dev/null
+git -C "$WORK/wtt" reset -q --hard HEAD~1
+out=$("$AK" merge --pr 32 2>&1); rc=$?
+assert_eq 1 "$rc" 'a prompt that came with the branch is not handed to a worker'
+assert_contains "$out" 'has no ak worktree here' 'the refusal treats the tracked prompt as no prompt'
+assert_not_contains "$out" 'spawn pr=32' 'no worker is spawned on text the branch brought'
 
 # Two merges of one PR never run at once: the second waits for the first (bench 2026-10-01: #136 twice).
 mkdir -p "$repo/.ak/locks/merge-24"
