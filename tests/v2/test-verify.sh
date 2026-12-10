@@ -260,20 +260,29 @@ out=$("$AK" verify 2>&1)
 assert_not_contains "$out" 'PASS src' '.ak/base narrows the diff to the PR base'
 
 # A field run filled an 11 GB tmpfs /tmp with test temp dirs and every later verify failed for reasons that had
-# nothing to do with the change: each command gets its own short TMPDIR under .ak/tmp, removed afterwards.
-export AGENT_CMD_VERIFY="printf '%s' \"\$TMPDIR\" >$WORK/seen-tmp; touch \"\$TMPDIR/junk\""
+# nothing to do with the change: each command's temp files live on disk under .ak/tmp, removed afterwards.
+# A field run under a deep worktree path then failed every verify: a test host's Unix socket under that TMPDIR was
+# 170 bytes, past the 107-byte sun_path limit. The command sees a short TMPDIR that resolves into .ak/tmp.
+export AGENT_CMD_VERIFY="printf '%s\n%s' \"\$TMPDIR\" \"\$(cd \"\$TMPDIR\" && pwd -P)\" >$WORK/seen-tmp; \
+touch \"\$TMPDIR/junk\"; ls \"\$(cd \"\$TMPDIR\" && pwd -P)/junk\" >/dev/null"
 rm -f .ak/verify-whole
 out=$("$AK" verify --full 2>&1); rc=$?
 assert_eq 0 "$rc" 'a verify with its own TMPDIR passes'
-assert_eq "$PWD/.ak/tmp/v." "$(sed -E 's/[A-Za-z0-9]{6}$//' "$WORK/seen-tmp")" 'the command sees a TMPDIR under .ak/tmp'
-assert_eq no "$([[ -e $(cat "$WORK/seen-tmp") ]] && echo yes || echo no)" 'the TMPDIR is removed after a pass'
+seen=$(sed -n 1p "$WORK/seen-tmp")
+assert_eq yes "$( ((${#seen} <= 20)) && echo yes || echo no)" "the TMPDIR path is short enough for Unix sockets (${#seen} bytes)"
+assert_eq "$(pwd -P)/.ak/tmp/v." "$(sed -n 2p "$WORK/seen-tmp" | sed -E 's/[A-Za-z0-9]{6}$//')" \
+    'the TMPDIR stores its files under .ak/tmp'
+assert_eq no "$([[ -e $seen || -L $seen ]] && echo yes || echo no)" 'the short TMPDIR is removed after a pass'
+assert_eq '' "$(find .ak/tmp -mindepth 1 -maxdepth 1 2>/dev/null)" 'the stored files are removed after a pass'
 export AGENT_CMD_VERIFY="d=\$(mktemp -d) && ! git -C \"\$d\" rev-parse --git-dir >/dev/null 2>&1"
 rm -f .ak/verify-whole
 "$AK" verify --full >/dev/null 2>&1; rc=$?
 assert_eq 0 "$rc" 'a fresh temp dir under the verify TMPDIR is not inside a git repository'
 export AGENT_CMD_VERIFY="printf '%s' \"\$TMPDIR\" >$WORK/seen-tmp; exit 1"
 "$AK" verify --full >/dev/null 2>&1
-assert_eq no "$([[ -e $(cat "$WORK/seen-tmp") ]] && echo yes || echo no)" 'the TMPDIR is removed after a failure'
+seen=$(cat "$WORK/seen-tmp")
+assert_eq no "$([[ -e $seen || -L $seen ]] && echo yes || echo no)" 'the TMPDIR is removed after a failure'
+assert_eq '' "$(find .ak/tmp -mindepth 1 -maxdepth 1 2>/dev/null)" 'the stored files are removed after a failure'
 
 # A full filesystem is the environment, not the change: verify=env, a distinct exit code, and a verify.log that lets
 # the worker park with the cause.
