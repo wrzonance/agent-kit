@@ -181,10 +181,17 @@ cmd_main() {
     if [[ -n $whole || ${#suites[@]} -gt 0 ]]; then
         verify_env_check || { verify_record 1; return 3; }
         mkdir -p -- "$(ak_dir)/tmp" || die "cannot create $(ak_dir)/tmp" "check permissions on $(ak_dir)"
-        TMPDIR=$(mktemp -d -- "$(ak_dir)/tmp/v.XXXXXX") || die "cannot create a scratch directory under $(ak_dir)/tmp" "free disk space or fix permissions on $(ak_dir)/tmp"
-        trap 'rm -rf -- "$TMPDIR"' EXIT
+        verify_store=$(mktemp -d -- "$(ak_dir)/tmp/v.XXXXXX") || die "cannot create a scratch directory under $(ak_dir)/tmp" "free disk space or fix permissions on $(ak_dir)/tmp"
+        # Tests bind Unix sockets under TMPDIR and sun_path holds 107 bytes: a deep worktree made a field run's test
+        # host socket 170 bytes. A short /tmp link names the store; the files stay on disk under .ak/tmp.
+        verify_link=""
+        trap 'rm -rf -- "$verify_store" ${verify_link:+"$verify_link"}' EXIT
+        if ! verify_link=$(mktemp -d -- /tmp/ak.XXXXXX) || ! ln -s -- "$verify_store" "$verify_link/t"; then
+            die "cannot create a short temp link under /tmp" "fix permissions on /tmp"
+        fi
+        TMPDIR="$verify_link/t"
         # The ceiling keeps git from finding this checkout when a test makes a plain temp dir under TMPDIR.
-        GIT_CEILING_DIRECTORIES="$(ak_dir)/tmp${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
+        GIT_CEILING_DIRECTORIES="$(cd -- "$(ak_dir)/tmp" && pwd -P)${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
         export TMPDIR GIT_CEILING_DIRECTORIES
     fi
     if [[ -n $whole ]] && ((full || ${#suites[@]} == 0)); then
